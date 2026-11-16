@@ -50,7 +50,7 @@ def patch(rom):
     main=rom.loadArm9();d=main.sections[0].data=bytearray(main.sections[0].data)
     paths=('a/0/1/2','a/0/3/2');scripts,events=arcs=[ndspy.narc.NARC(rom.files[rom.filenames.idOf(p)]) for p in paths]
     rec=TABLE+51*24;sid=struct.unpack_from('<H',d,rec+6)[0];eid=struct.unpack_from('<H',d,rec+16)[0];bank=split_bank(scripts.files[sid]);bank[0]=escort()
-    init=Script().emit(31,TICKET).emit(294,8,0x800C).compare(0x800C,1).jump('after',1).emit(41,STATE,0).jump('done')
+    init=Script().emit(31,TICKET).emit(294,8,STATE).compare(STATE,1).jump('after',1).emit(41,STATE,0).jump('done')
     init.label('after').emit(41,STATE,1).label('done').emit(2);bank[-1]=init.finish()
     ns=len(scripts.files);scripts.files.append(script_bank(bank));struct.pack_into('<H',d,rec+6,ns)
     g=events_decode(events.files[eid])

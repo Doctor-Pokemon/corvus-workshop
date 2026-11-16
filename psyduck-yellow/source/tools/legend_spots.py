@@ -141,14 +141,20 @@ def entry_script(spot, flag, with_goto):
 def talk_script(spot, flag, actor_id):
     s = Script()
     s.emit(96).emit(104)                                                           # LockAll, FacePlayer
-    s.emit(76, spot["species"], 0).emit(77)                                        # PlayCry, WaitCry (no text: several of these maps have a full 255-row text bank)
-    s.emit(41, 0x8004, LEVEL_BASE)
-    s.emit(41, COUNT, 0)
-    for badge in range(8):
-        s.emit(294, badge, 0x800C).emit(39, COUNT, 0x800C)
-    for _ in range(LEVEL_PER_BADGE):
-        s.emit(39, 0x8004, COUNT)                                                  # level = 60 + 5 x badges
+    if not spot.get("nocry"):
+        s.emit(76, spot["species"], 0).emit(77)                                    # PlayCry, WaitCry (no text: several of these maps have a full 255-row text bank)
+    if spot.get("fixed_level"):                                                    # Second-Hall-of-Fame spots: all 8 Johto badges are certain, and CheckBadge (294) in a talk script of the National Park kills the script silently (found 2026-11-18), so no count
+        s.emit(41, 0x8004, spot["fixed_level"])
+    else:
+        s.emit(41, 0x8004, LEVEL_BASE)
+        s.emit(41, COUNT, 0)
+        for badge in range(8):
+            s.emit(294, badge, 0x800C).emit(39, COUNT, 0x800C)
+        for _ in range(LEVEL_PER_BADGE):
+            s.emit(39, 0x8004, COUNT)                                              # level = 60 + 5 x badges
+    s.emit(30, 164)                                                                # SetFlag 164 around every scripted wild battle, as HeartGold's own static battles do (the National Park drops a battle started without it: 2026-11-18)
     s.emit(589, spot['species'], 0x8004).data.append(0)                           # WildBattle
+    s.emit(31, 164)
     s.emit(220, 0x800C).compare(0x800C, 0).jump('lost', 1)                         # CheckBattleWon
     s.emit(30, flag).emit(101, actor_id)                                           # SetFlag hide, HidePerson (caught: the entry script keeps it away; otherwise it is back on the next entry)
     s.emit(97).emit(2)

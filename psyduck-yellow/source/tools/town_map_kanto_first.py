@@ -5,12 +5,13 @@ Johto counts as unlocked once script variable 0x4128 (the postgame progress coun
  - cursor (overlay 101 0x021EA7A8): the level read becomes the helper below and `blo` -> `bhs` at 0x021EA7BE, so the cursor cannot enter columns < 22 (the Johto half) and a locked tile has no destination;
  - icons (0x021EB00A, 0x021EB020): the level read becomes the helper and `cmp r0, #0` -> `cmp r0, #2` (the tile-class function 0x021E5C50 returns 2 for the Johto columns), so Johto entries are not drawn;
  - left limit: both map apps (Fly 0x021ED980, Town Map 0x021E78EC) write the cursor rectangle at app+0x100.. (min column 1, max column from the per-level table, min row 1, max row 17): while locked the min column is 22 instead of 1 (0x021EDA6C / 0x021E7A5C), so the cursor cannot leave Kanto;
- - opening page (0x021ED998, the Fly map's init, before the picture is loaded): `adds r1,r1,#1 ; strb r1,[r4,#0xD]` (page = persisted byte + 1, 1 = Johto, 2 = Kanto) becomes a routine that, while locked, forces the persisted page byte to 1 (Kanto) and the persisted cursor tile ([[args+0x20]+0x22], +0x23) to Pallet Town's, so the map opens on a Kanto town.
+- opening mode/page (0x021ED998, Fly map init): sets the app type (1 = Fly, 2 = Town Map) and persists the map page. While locked, the helper forces only the persisted page byte to Kanto and preserves r1, so field-move Fly remains type 1; the face icon remains at the current player location.
+- old saves with map unlock level 0: earlier builds could already have the Pokegear without ever running the newer level-2 setup. Level 0 does not load the Kanto picture, so Fly has nothing to select. Both map-app entry routines now repair the saved MapUnlockState to 2 before anything is drawn; this is a save self-heal, not a new story flag.
 Once the flag is set every check passes through unchanged and the map is vanilla (both halves, the page it was last on).
-The Town Map app (0x021E78EC) opens on the page of the player's current region (Kanto during the Kanto campaign); its call to the destination builder 0x021ED4E0 (0x021E7900) goes through a wrapper that, while locked, sets the persisted cursor tile to Pallet Town first.
+The Town Map app (0x021E78EC) opens on the page of the player's current region (Kanto during the Kanto campaign); its call to the destination builder 0x021ED4E0 (0x021E7900) goes through a wrapper that, while locked, forces the app page to Kanto without moving the player's tile.
 Helpers live in overlay 129's free bytes (0x023DE5CE-0x023DE808 only (570 zero bytes between two code sections, no pointers into them; the whole length of every helper is asserted zero and inside that run)):
  unlocked(r0 = app) -> r0 = 1 when the progress counter is >= 6, else 0; a leaf routine that only clobbers r0 and r1 (the call sites keep r4-r7);
- page: replaces the two page instructions; r0 (the app pointer for the call that follows) and r2 are live there and are preserved.
+ page/type: preserves the launch type; replaces the two page instructions; r0 (the app pointer for the call that follows) and r2 are live there and are preserved.
 Saving overlay 101 must keep it compressed (it is stored compressed in the ROM). No save change; the unlock level stays whatever the scripts set (2 from the Viridian reward on).
 Usage (from yellow-heartgold, PYTHONPATH=tools): town_map_kanto_first.py <in.nds> <out.nds>"""
 import sys
@@ -26,7 +27,6 @@ ICON_LEVEL = 0x021EB00A          # the same level read through r5, then cmp r0,#
 ICON_TEST = 0x021EB020           # cmp r0,#0 -> cmp r0,#2 (then beq: skip the entry)
 PAGE = 0x021ED998                # adds r1,r1,#1 ; strb r1,[r4,#0xd]
 PROGRESS_UNLOCKED = 6            # script variable 0x4128 (the postgame progress counter, vars start at the VarsFlags base: offset (0x4128 - 0x4000) * 2 = 0x250) is 6 once Elm has called (johto_step2), 7 after Mr. Pokemon
-START_X, START_Z = 32, 11        # the persisted cursor tile while locked: Pallet Town's entry (x 32, z 11) in the Fly map's table at 0x021F79B4
 LEFT_LIMIT = 22                  # first Kanto column
 MIN_COLUMN_FLY = 0x021EDA6C      # movs r1,#1 ; adds r0,r1,#0 ; adds r0,#0xff ; strh r1,[r4,r0]   (writes min column 1 to app+0x100)
 MIN_COLUMN_TOWN = 0x021E7A5C     # the same with r5
@@ -36,7 +36,9 @@ FREE_RUN = (0x023DE5CE, 0x023DE808)   # the 570 zero bytes between two code sect
 UNLOCKED_AT = 0x023DE5D0
 MIN_COLUMN_AT = 0x023DE5F0
 TOWN_WRAP_AT = 0x023DE610
-PAGE_AT = 0x023DE640
+PAGE_AT = 0x023DE6D0
+MAP_LEVEL_AT = 0x023DE6B0    # shared self-heal: set the saved MapUnlockState to 2 before either map loads
+MAP_LEVEL_OFFSET = 0x138     # [app+0x10] -> save block 1; MapUnlockState is bits 3-4 of block1+0x138
 LEVEL_READ = 'movs r0, #0x4e\nlsls r0, r0, #2\nldrb r0, [%s, r0]\nlsls r0, r0, #0x19\nlsrs r0, r0, #0x1e'
 FILLER = bytes.fromhex('c046')   # mov r8, r8: the ARMv5 no-op (Thumb-2 `nop`, 0xBF00, is undefined on this CPU)
 
@@ -69,9 +71,23 @@ bx lr
 locked:
 movs r0, #0
 bx lr''' % PROGRESS_UNLOCKED, UNLOCKED_AT)
+    map_level = asm('''
+ldr r2, [r4, #0x10]
+ldr r2, [r2, #0x20]
+movs r3, #0x9c
+lsls r3, r3, #1
+adds r2, r2, r3
+ldrb r3, [r2]
+movs r1, #0x18
+bics r3, r1
+movs r1, #0x10
+orrs r3, r1
+strb r3, [r2]
+bx lr''', MAP_LEVEL_AT)
     page = asm('''
 push {r0, r1, r2, r3, lr}
 adds r0, r4, #0
+bl #%d
 bl #%d
 cmp r0, #1
 pop {r0, r1, r2, r3}
@@ -79,18 +95,18 @@ bhs open
 push {r2, r3}
 ldr r2, [r4, #0x10]
 ldr r2, [r2, #0x20]
-movs r1, #1
-strb r1, [r2]
-adds r2, #0x22
-movs r3, #%d
+movs r3, #1
 strb r3, [r2]
-movs r3, #%d
-strb r3, [r2, #1]
+adds r2, #0x22
+mov r8, r8
+mov r8, r8
+mov r8, r8
+mov r8, r8
 pop {r2, r3}
 open:
 adds r1, r1, #1
 strb r1, [r4, #0xd]
-pop {pc}''' % (UNLOCKED_AT, START_X, START_Z), PAGE_AT)
+pop {pc}''' % (MAP_LEVEL_AT, UNLOCKED_AT), PAGE_AT)
     min_column = asm('''
 push {r2, r3, lr}
 adds r3, r0, #0
@@ -109,6 +125,7 @@ pop {r2, r3, pc}''' % (UNLOCKED_AT, LEFT_LIMIT), MIN_COLUMN_AT)
 push {r4, lr}
 adds r4, r0, #0
 bl #%d
+bl #%d
 cmp r0, #1
 bhs call
 ldr r1, [r4, #0x10]
@@ -116,16 +133,16 @@ ldr r1, [r1, #0x20]
 movs r0, #1
 strb r0, [r1]
 adds r1, #0x22
-movs r0, #%d
-strb r0, [r1]
-movs r0, #%d
-strb r0, [r1, #1]
+mov r8, r8
+mov r8, r8
+mov r8, r8
+mov r8, r8
 call:
 adds r0, r4, #0
 bl #%d
-pop {r4, pc}''' % (UNLOCKED_AT, START_X, START_Z, BUILD), TOWN_WRAP_AT)
-    assert MIN_COLUMN_AT + len(min_column) <= TOWN_WRAP_AT and TOWN_WRAP_AT + len(town_wrap) <= 0x023DE800, (len(min_column), len(town_wrap))
-    helpers = ((UNLOCKED_AT, unlocked), (MIN_COLUMN_AT, min_column), (TOWN_WRAP_AT, town_wrap), (PAGE_AT, page))
+pop {r4, pc}''' % (MAP_LEVEL_AT, UNLOCKED_AT, BUILD), TOWN_WRAP_AT)
+    assert MIN_COLUMN_AT + len(min_column) <= TOWN_WRAP_AT and TOWN_WRAP_AT + len(town_wrap) <= MAP_LEVEL_AT and MAP_LEVEL_AT + len(map_level) <= PAGE_AT and PAGE_AT + len(page) <= 0x023DE808, (len(min_column), len(town_wrap), len(page), len(map_level))
+    helpers = ((UNLOCKED_AT, unlocked), (MIN_COLUMN_AT, min_column), (TOWN_WRAP_AT, town_wrap), (MAP_LEVEL_AT, map_level), (PAGE_AT, page))
     for at, code in helpers:
         # 0157 bug: only the first 0x20 bytes of each helper were checked and the 42-byte page routine ran 2 bytes into the real function at 0x23DEAD8 (battle crash on the first Quick Attack)
         off = at - o129.ramAddress
@@ -150,7 +167,7 @@ pop {r4, pc}''' % (UNLOCKED_AT, START_X, START_Z, BUILD), TOWN_WRAP_AT)
     for ov in (o101, o129):
         rom.files[ov.fileID] = ov.save(compress=ov.compressed)
     rom.arm9OverlayTable = ndspy.code.saveOverlayTable(ovs)
-    return dict(unlocked=hex(UNLOCKED_AT), unlocked_bytes=len(unlocked), page=hex(PAGE_AT), page_bytes=len(page), min_column=hex(MIN_COLUMN_AT), min_column_bytes=len(min_column), town_wrap=hex(TOWN_WRAP_AT), town_wrap_bytes=len(town_wrap))
+    return dict(unlocked=hex(UNLOCKED_AT), unlocked_bytes=len(unlocked), page=hex(PAGE_AT), page_bytes=len(page), min_column=hex(MIN_COLUMN_AT), min_column_bytes=len(min_column), town_wrap=hex(TOWN_WRAP_AT), town_wrap_bytes=len(town_wrap), map_level=hex(MAP_LEVEL_AT), map_level_bytes=len(map_level))
 
 
 if __name__ == '__main__':

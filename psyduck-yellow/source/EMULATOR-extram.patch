@@ -1,0 +1,204 @@
+diff --git a/src/CP15.cpp b/src/CP15.cpp
+index 9fa0281..62cc0f5 100644
+--- a/src/CP15.cpp
++++ b/src/CP15.cpp
+@@ -288,6 +288,10 @@ void ARMv5::UpdatePURegions(bool update_all)
+         UpdatePURegion(n);
+     }
+ 
++    // PSYDUCK YELLOW EXPERIMENT: the extra RAM window is always readable/writable for the ARM9 (the game's own regions only cover 4 MB)
++    if (NDS.ExtRAM)
++        for (u32 pg = 0x02400; pg < 0x027FF; pg++) { PU_PrivMap[pg] |= 0x07; PU_UserMap[pg] |= 0x07; }
++
+     // TODO: this is way unoptimized
+     // should be okay unless the game keeps changing shit, tho
+     if (update_all) UpdateRegionTimings(0x00000, 0x100000);
+diff --git a/src/NDS.cpp b/src/NDS.cpp
+index cd88ec2..f7cdc1d 100644
+--- a/src/NDS.cpp
++++ b/src/NDS.cpp
+@@ -16,6 +16,7 @@
+     with melonDS. If not, see http://www.gnu.org/licenses/.
+ */
+ 
++#include <stdlib.h>
+ #include <assert.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -459,6 +460,14 @@ void NDS::Reset()
+         ARM9ClockShift = 1;
+         MainRAMMask = 0x3FFFFF;
+     }
++    // PSYDUCK YELLOW EXPERIMENT: env MELONDS_EXTRAM = ~4 MB of extra RAM at 0x02400000-0x027FEFFF (DS mode only; the 0x027FF000 system mirror keeps aliasing the top of the first 4 MB)
++    ExtRAM = (ConsoleType == 0) && (getenv("MELONDS_EXTRAM") != nullptr);
++    // the PC-edition ROM carries the marker "PSYPC1" in the (hardware-ignored) reserved header bytes 0x15-0x1A: then the extra RAM switches on by itself, however the ROM was opened
++    if (ConsoleType == 0 && !ExtRAM)
++    {
++        auto* mcart = NDSCartSlot.GetCart();
++        if (mcart && memcmp(mcart->GetHeader().Reserved1, "PSYPC1", 6) == 0) ExtRAM = true;
++    }
+     // has to be called before InitTimings
+     // otherwise some PU settings are completely
+     // unitialised on the first run
+@@ -470,7 +479,7 @@ void NDS::Reset()
+ 
+     InitTimings();
+ 
+-    memset(MainRAM, 0, MainRAMMask + 1);
++    memset(MainRAM, 0, ExtRAM ? 0x800000 : MainRAMMask + 1);
+     memset(SharedWRAM, 0, 0x8000);
+     memset(ARM7WRAM, 0, 0x10000);
+ 
+@@ -927,6 +936,27 @@ u32 NDS::RunFrame()
+ {
+     Current = this;
+ 
++    // PSYDUCK YELLOW EXPERIMENT: env MELONDS_DUMP_AT=<frame> and MELONDS_DUMP_PATH=<file>: write the first 8 MB of main RAM after that many frames and exit (headless checks)
++    {
++        static const char* dumpAt = getenv("MELONDS_DUMP_AT");
++        static int frames = 0;
++        static const char* tap = getenv("MELONDS_TAP");        // e.g. "AS": from frame 300 press A and Start for 6 of every 40 frames
++        if (tap && frames >= 300 && (frames % 40) < 6)
++        {
++            u32 m = 0xFFF;
++            for (const char* c = tap; *c; c++) { if (*c == 'A') m &= ~(1u << 0); if (*c == 'S') m &= ~(1u << 3); if (*c == 'B') m &= ~(1u << 1); }
++            SetKeyMask(m | 0xFFFFF000);
++        }
++        else if (tap && frames >= 300) SetKeyMask(0xFFFFFFFF);
++        if (dumpAt && ++frames == atoi(dumpAt))
++        {
++            const char* path = getenv("MELONDS_DUMP_PATH");
++            FILE* f = fopen(path ? path : "melonds_ram.bin", "wb");
++            if (f) { fwrite(MainRAM, 1, 0x800000, f); fclose(f); }
++            exit(0);
++        }
++    }
++
+     FrameStartTimestamp = SysTimestamp;
+ 
+     GPU.TotalScanlines = 0;
+@@ -1983,7 +2013,7 @@ u8 NDS::ARM9Read8(u32 addr)
+     switch (addr & 0xFF000000)
+     {
+     case 0x02000000:
+-        return *(u8*)&MainRAM[addr & MainRAMMask];
++        return *(u8*)&MainRAM[RAMIdx9(addr)];
+ 
+     case 0x03000000:
+         if (SWRAM_ARM9.Mem)
+@@ -2044,7 +2074,7 @@ u16 NDS::ARM9Read16(u32 addr)
+     switch (addr & 0xFF000000)
+     {
+     case 0x02000000:
+-        return *(u16*)&MainRAM[addr & MainRAMMask];
++        return *(u16*)&MainRAM[RAMIdx9(addr)];
+ 
+     case 0x03000000:
+         if (SWRAM_ARM9.Mem)
+@@ -2104,7 +2134,7 @@ u32 NDS::ARM9Read32(u32 addr)
+     switch (addr & 0xFF000000)
+     {
+     case 0x02000000:
+-        return *(u32*)&MainRAM[addr & MainRAMMask];
++        return *(u32*)&MainRAM[RAMIdx9(addr)];
+ 
+     case 0x03000000:
+         if (SWRAM_ARM9.Mem)
+@@ -2161,7 +2191,7 @@ void NDS::ARM9Write8(u32 addr, u8 val)
+     {
+     case 0x02000000:
+         JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_MainRAM>(addr);
+-        *(u8*)&MainRAM[addr & MainRAMMask] = val;
++        *(u8*)&MainRAM[RAMIdx9(addr)] = val;
+         return;
+ 
+     case 0x03000000:
+@@ -2202,7 +2232,7 @@ void NDS::ARM9Write16(u32 addr, u16 val)
+     {
+     case 0x02000000:
+         JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_MainRAM>(addr);
+-        *(u16*)&MainRAM[addr & MainRAMMask] = val;
++        *(u16*)&MainRAM[RAMIdx9(addr)] = val;
+         return;
+ 
+     case 0x03000000:
+@@ -2262,7 +2292,7 @@ void NDS::ARM9Write32(u32 addr, u32 val)
+     {
+     case 0x02000000:
+         JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_MainRAM>(addr);
+-        *(u32*)&MainRAM[addr & MainRAMMask] = val;
++        *(u32*)&MainRAM[RAMIdx9(addr)] = val;
+         return ;
+ 
+     case 0x03000000:
+@@ -2366,7 +2396,7 @@ u8 NDS::ARM7Read8(u32 addr)
+     {
+     case 0x02000000:
+     case 0x02800000:
+-        return *(u8*)&MainRAM[addr & MainRAMMask];
++        return *(u8*)&MainRAM[RAMIdx9(addr)];
+ 
+     case 0x03000000:
+         if (SWRAM_ARM7.Mem)
+@@ -2433,7 +2463,7 @@ u16 NDS::ARM7Read16(u32 addr)
+     {
+     case 0x02000000:
+     case 0x02800000:
+-        return *(u16*)&MainRAM[addr & MainRAMMask];
++        return *(u16*)&MainRAM[RAMIdx9(addr)];
+ 
+     case 0x03000000:
+         if (SWRAM_ARM7.Mem)
+@@ -2499,7 +2529,7 @@ u32 NDS::ARM7Read32(u32 addr)
+     {
+     case 0x02000000:
+     case 0x02800000:
+-        return *(u32*)&MainRAM[addr & MainRAMMask];
++        return *(u32*)&MainRAM[RAMIdx9(addr)];
+ 
+     case 0x03000000:
+         if (SWRAM_ARM7.Mem)
+@@ -2557,7 +2587,7 @@ void NDS::ARM7Write8(u32 addr, u8 val)
+     case 0x02000000:
+     case 0x02800000:
+         JIT.CheckAndInvalidate<1, ARMJIT_Memory::memregion_MainRAM>(addr);
+-        *(u8*)&MainRAM[addr & MainRAMMask] = val;
++        *(u8*)&MainRAM[RAMIdx9(addr)] = val;
+         return;
+ 
+     case 0x03000000:
+@@ -2616,7 +2646,7 @@ void NDS::ARM7Write16(u32 addr, u16 val)
+     case 0x02000000:
+     case 0x02800000:
+         JIT.CheckAndInvalidate<1, ARMJIT_Memory::memregion_MainRAM>(addr);
+-        *(u16*)&MainRAM[addr & MainRAMMask] = val;
++        *(u16*)&MainRAM[RAMIdx9(addr)] = val;
+         return;
+ 
+     case 0x03000000:
+@@ -2686,7 +2716,7 @@ void NDS::ARM7Write32(u32 addr, u32 val)
+     case 0x02000000:
+     case 0x02800000:
+         JIT.CheckAndInvalidate<1, ARMJIT_Memory::memregion_MainRAM>(addr);
+-        *(u32*)&MainRAM[addr & MainRAMMask] = val;
++        *(u32*)&MainRAM[RAMIdx9(addr)] = val;
+         return;
+ 
+     case 0x03000000:
+diff --git a/src/NDS.h b/src/NDS.h
+index 729706b..1d33a96 100644
+--- a/src/NDS.h
++++ b/src/NDS.h
+@@ -302,6 +302,12 @@ public: // TODO: Encapsulate the rest of these members
+ 
+     u8* MainRAM;
+     u32 MainRAMMask;
++    bool ExtRAM = false;
++    // ARM9 main RAM index: with ExtRAM the window 0x02400000-0x027FEFFF is separate RAM, everything else keeps the normal 4 MB mirroring
++    inline u32 RAMIdx9(u32 addr) const
++    {
++        return (ExtRAM && addr >= 0x02400000 && addr < 0x027FF000) ? (addr & 0x7FFFFF) : (addr & MainRAMMask);
++    }
+ 
+     const u32 MainRAMMaxSize = 0x1000000;
+ 

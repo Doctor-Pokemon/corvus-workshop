@@ -14,7 +14,8 @@ from opening import Script, end
 from escort import music
 from progression_cleanup import selected_battle, BLUE, R22_DONE, R22_HIDE
 
-MAP, DONE, STATE = 27, 0xA63, 0x4177
+MAP, DONE, STATE = 27, 0xA63, 0x403D
+assert 0x4000 <= STATE < 0x4170, "state variables must stay below 0x4170"
 SILPH_FIRST = 977                                      # first Silph rival record (tools/silph.py)
 ROUTE_X = 981
 KANTO_BADGES = range(8, 16)

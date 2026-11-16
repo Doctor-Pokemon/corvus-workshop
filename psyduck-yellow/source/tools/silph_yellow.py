@@ -24,7 +24,7 @@ from forest_progression import pickup
 from opening import Script, actor, encode_text, end, events_decode, events_encode, script_bank
 from parcel_quest import PH, split_bank
 from prototype import decode_messages, encode_messages
-from silph import GROUPS, RIVAL_DONE, GIOVANNI_DONE, LOBBY
+from silph import GROUPS, RIVAL_DONE, GIOVANNI_DONE, LOBBY, RIVAL_STATE
 from silph_items import BALLS
 from viridian_tutorial import TABLE
 
@@ -156,7 +156,7 @@ def patch(rom, source):
             g[1].append(bytes(put(old[n]['others'][0], (lp['x'], lp['y']), lp['face'])))
             for t in old[n]['triggers']:
                 tscript, _, _, _, _, _, tvalue, tstate = struct.unpack('<Hhh5H', t)
-                if tstate == 0x4176:                       # the rival's ambush: a 5x5 square of steps around him
+                if tstate == RIVAL_STATE:                       # the rival's ambush: a 5x5 square of steps around him
                     g[3].append(struct.pack('<Hhh5H', tscript, st['OX'] + cf.SCALE * (rv['x'] - 2), st['OZ'] + cf.SCALE * (rv['y'] - 2),
                                             cf.SCALE * 5, cf.SCALE * 5, 0, tvalue, tstate))
             assert g[3]

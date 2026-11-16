@@ -1,0 +1,7 @@
+SOURCE CODE OFFER (GPLv3)
+The emulator in this bundle (melonDS.exe) is a modified melonDS, which is free software under the GNU General Public License version 3 (melonDS-COPYING-GPLv3.txt).
+Upstream: https://github.com/melonDS-emu/melonDS, commit 497aa6cdd26f45f8064b78916b00a773eab4ded7 ("Use 64-bit type in SqrtDone() to fix an overflow (#2795)").
+The modification is the file melonDS-extra-RAM.patch in this folder (apply it to that commit with `git apply`): it adds ~4 MB of extra main RAM at 0x02400000-0x027FEFFF, switched on by the environment variable MELONDS_EXTRAM or by the marker "PSYPC1" in the game's header, plus a few headless test hooks.
+pc_edition.py shows the three ROM constants the PC edition changes (memory pool location and size) and the header marker.
+Built with MSYS2 UCRT64 (cmake + ninja, Qt 6). The DLLs next to melonDS.exe are the Qt 6, SDL and FFmpeg libraries it was built against.
+tools\xdelta3.exe is xdelta3 (https://github.com/jmacd/xdelta), used only to apply the patch to your own game file, with its MSYS2 runtime DLLs.

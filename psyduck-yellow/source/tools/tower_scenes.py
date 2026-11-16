@@ -17,7 +17,8 @@ import blue_properties_shared as shared
 import yellow_text
 
 RIVAL_DONE, JJ_HIDE, FUJI_FLAG = 0xA77, 0xA75, 0xA73
-RIVAL_STATE, JJ_STATE, GHOST_STATE = 0x4171, 0x4172, 0x4173     # no native script or actor references any of them
+RIVAL_STATE, JJ_STATE, GHOST_STATE = 0x4038, 0x4039, 0x403A     # no native script or actor references any of them
+assert all(0x4000 <= v < 0x4170 for v in (RIVAL_STATE, JJ_STATE, GHOST_STATE)), "state variables must stay below 0x4170"
 GHOST_DONE = 0xA74
 SILPH_SCOPE = 874                                # hg-engine already has the item
 MAROWAK_ALOLAN = 1143                            # SPECIES_MAROWAK_ALOLAN; the ghost's battle sprite and typing

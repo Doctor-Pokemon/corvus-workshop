@@ -74,7 +74,7 @@ def patch(rom):
     city=TABLE+51*24;city_sid,city_iid,city_tid=struct.unpack_from('<3H',d,city+6)
     bank=split_bank(scripts.files[city_sid]);bank[0]=route_guide(open_after_brock=True)
     assert bank[-1][:6]==struct.pack('<3H',31,TICKET,2)
-    init=Script().emit(31,TICKET).emit(294,8,0x800C).compare(0x800C,1).jump('done',5)
+    init=Script().emit(31,TICKET).emit(294,8,STATE).compare(STATE,1).jump('done',5)
     init.emit(41,BOUNDARY,1).label('done').emit(2);bank[-1]=init.finish()
     new_city_sid=len(scripts.files);scripts.files.append(script_bank(bank))
     city_key,city_lines=decode_messages(texts.files[city_tid]);city_lines[2]=decode_messages(encode_text(['The road ahead leads to ROUTE 3 and MT. MOON. Good luck!'],PH))[1][0]
